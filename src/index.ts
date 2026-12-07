@@ -174,6 +174,8 @@ export type {
   ChatClaudeOptions,
   ChatBedrockOptions,
   ChatMessage,
+  ChatTool,
+  ChatToolCall,
   ChatResult,
   ChatChoice,
   TokenUsage,

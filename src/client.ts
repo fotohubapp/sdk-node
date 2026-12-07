@@ -129,9 +129,7 @@ import {
   PricingNotConfiguredError,
 } from "./errors.js";
 
-// parseSSEStream is no longer used here: chatStream() throws instead of
-// parsing a body that never contains SSE frames. It stays exported from
-// ./streaming.js for callers that hand it a real SSE response.
+import { ChatStream as ChatStreamImpl, parseSSEStream } from "./streaming.js";
 import type { ChatStream } from "./streaming.js";
 
 const DEFAULT_BASE_URL = "https://apis.fotohub.app";
@@ -142,7 +140,7 @@ const DEFAULT_IMAGE_MODEL = "seedream-5-0-260128";
 // it has its own method rather than being reachable through generateVideo().
 const DEFAULT_SEEDANCE_MODEL = "seedance-2-5";
 
-const SDK_VERSION = "1.13.0";
+const SDK_VERSION = "1.14.0";
 const USER_AGENT = `fotohub-sdk-node/${SDK_VERSION}`;
 
 /**
@@ -1056,16 +1054,19 @@ export class FotoHub {
   }
 
   /**
-   * Create a chat completion (non-streaming). Compatible with OpenAI chat format.
+   * Create a chat completion. Compatible with OpenAI chat format.
    *
    * Billed on the tokens actually used, so the charge scales with the length of
-   * the answer rather than being flat per request — a 120-in/350-out turn on
-   * `gemini-flash` costs $0.000911. Input and output are priced separately
+   * the answer rather than being flat per request — a short turn costs a fraction of a cent. Input and output are priced separately
    * because every provider charges output several times input ($0.30 vs $2.50
    * per 1M tokens here). Read `billing.basis` to confirm the charge came from
    * real token counts.
-   * Accepts only `gemini-flash`, `gemini-pro`, `gpt-4o` and `claude-sonnet` —
-   * any other model id is rejected with 400 rather than silently substituted.
+   * Current models: `gpt-5.6-sol` (most capable), `gpt-5.6-terra` (balanced),
+   * `gpt-5.6-luna` (fast, cheapest), `gpt-5.4` and `gpt-5.4-mini`; see
+   * `GET /v1/models`. Retired ids (`claude-*`, `nova-*`) return 400
+   * `model_not_available`, and `gpt-4o` is served as `gpt-5.4`. Pass `tools`
+   * and `tool_choice` for function calling: the reply then carries
+   * `message.tool_calls` with `finish_reason: "tool_calls"`.
    *
    * @param options - Chat parameters (messages, model, temperature, etc.)
    * @returns Complete chat response with choices and usage info
@@ -1076,11 +1077,11 @@ export class FotoHub {
    *   messages: [
    *     { role: "user", content: "Explain quantum computing in simple terms" }
    *   ],
-   *   model: "gemini-flash",
+   *   model: "gpt-5.6-luna",
    *   max_tokens: 1000,
    * });
    * console.log(response.choices[0].message.content);
-   * console.log(response.billing?.cost_usd);      // e.g. 0.000911
+   * console.log(response.billing?.cost_usd);      
    * console.log(response.billing?.balance_usd);   // what is left afterwards
    * ```
    */
@@ -1096,40 +1097,49 @@ export class FotoHub {
   }
 
   /**
-   * @deprecated Not supported — always throws. `/v1/ai/chat/completions`
-   * accepts `stream: true` for OpenAI compatibility and then ignores it,
-   * returning one complete JSON body. `parseSSEStream` finds no `data:` frames
-   * in that body, so the iterator completed after zero chunks and threw
-   * nothing — an empty result for a request that was still billed. It now
-   * throws before the request so the call stays free.
+   * Create a streaming chat completion. Returns a {@link ChatStream} over
+   * OpenAI-compatible `chat.completion.chunk` SSE frames; a final usage chunk
+   * (empty `choices`) precedes `data: [DONE]`.
    *
-   * For token-by-token output use `POST /v1/ai/agent/stream`, whose frames are
-   * keyed by `type` (`text_delta`, `tool_use`, `done`, `error`) and terminated
-   * by `data: [DONE]`. There is no SDK wrapper for it yet — call it with
-   * `fetch`. See https://docs.fotohub.app/guides/streaming
+   * @param options - Chat parameters (`tools` and `tool_choice` are supported)
    *
-   * @throws {ValidationError} Always.
+   * @example
+   * ```typescript
+   * const stream = await client.chatStream({
+   *   messages: [{ role: "user", content: "Write a haiku about the sea" }],
+   *   model: "gpt-5.6-luna",
+   * });
+   * for await (const chunk of stream) {
+   *   process.stdout.write(chunk.choices[0]?.delta.content ?? "");
+   * }
+   * ```
    */
-  async chatStream(_options: ChatOptions): Promise<ChatStream> {
-    throw new ValidationError(
-      "chatStream() is not supported: /v1/ai/chat/completions never streams, so " +
-        "the iterator would yield nothing while the request is still billed. Use " +
-        "POST /v1/ai/agent/stream for token-by-token output — see " +
-        "https://docs.fotohub.app/guides/streaming"
-    );
+  async chatStream(options: ChatOptions): Promise<ChatStream> {
+    const body = this.buildChatBody(options, true);
+
+    const response = await this.rawRequest({
+      method: "POST",
+      path: "/v1/ai/chat/completions",
+      body,
+      requiresAuth: true,
+      stream: true,
+    });
+
+    return new ChatStreamImpl(parseSSEStream(response));
   }
 
   /**
-   * Create a chat completion via a premium Claude (Anthropic) model.
+   * Create a chat completion on the premium-tier endpoint (path kept for
+   * compatibility; it now takes the same GPT ids, default `gpt-5.6-terra`).
    *
-   * @param options - Claude chat parameters
-   * @returns Chat response from the Claude model
+   * @param options - Chat parameters
+   * @returns Chat response
    *
    * @example
    * ```typescript
    * const response = await client.chatClaude({
    *   messages: [{ role: "user", content: "Summarize this document" }],
-   *   model: "claude-sonnet-4.6",
+   *   model: "gpt-5.6-terra",
    *   system: "You are a helpful summarizer.",
    *   max_tokens: 2000,
    * });
@@ -3170,6 +3180,8 @@ export class FotoHub {
     if (options.stop !== undefined) body.stop = options.stop;
     if (options.frequency_penalty !== undefined) body.frequency_penalty = options.frequency_penalty;
     if (options.presence_penalty !== undefined) body.presence_penalty = options.presence_penalty;
+    if (options.tools !== undefined) body.tools = options.tools;
+    if (options.tool_choice !== undefined) body.tool_choice = options.tool_choice;
 
     return body;
   }

@@ -350,7 +350,7 @@ const response = await client.chat({
   messages: [
     { role: "user", content: "Explain quantum entanglement in simple terms" },
   ],
-  model: "gpt-4o",
+  model: "gpt-5.6-terra",
   max_tokens: 1000,
   temperature: 0.7,
 });
@@ -359,23 +359,57 @@ console.log(response.choices[0].message.content);
 console.log(response.credits_used);
 ```
 
-`chat()` accepts exactly four model IDs — `gemini-flash` (default),
-`gemini-pro`, `gpt-4o`, `claude-sonnet`. Anything else is rejected with `400`.
-For a full Claude model ID use `chatClaude()` (`chatBedrock()` is a deprecated alias kept for compatibility).
+Current chat models: `gpt-5.6-sol` (most capable), `gpt-5.6-terra` (balanced),
+`gpt-5.6-luna` (fast, cheapest), `gpt-5.4` and `gpt-5.4-mini`. `GET /v1/models`
+is the live list. Retired ids (`claude-*`, `nova-*` and other former chat models)
+return `400 model_not_available`; `gpt-4o` is served as `gpt-5.4`. `chatClaude()`
+and `chatBedrock()` keep their names and paths but now take the same GPT ids
+(default `gpt-5.6-terra`).
+
+#### Tool calls
+
+Pass `tools` and optionally `tool_choice`. When the model calls a tool the reply
+carries `message.tool_calls` and `finish_reason: "tool_calls"`:
+
+```typescript
+const res = await client.chat({
+  messages: [{ role: "user", content: "Weather in Warsaw?" }],
+  model: "gpt-5.6-luna",
+  tools: [{
+    type: "function",
+    function: {
+      name: "get_weather",
+      description: "Current weather for a city",
+      parameters: { type: "object", properties: { city: { type: "string" } } },
+    },
+  }],
+  tool_choice: "auto",
+});
+console.log(res.choices[0].finish_reason, res.choices[0].message.tool_calls);
+```
 
 `credits_used` is the authoritative charge. `usage` is passed straight through
 from the provider and can arrive as `{}`, so read `usage.total_tokens` defensively.
 
 #### Streaming
 
-> **`client.chatStream()` throws `ValidationError`.**
-> It targeted `/v1/ai/chat/completions`, which accepts `stream: true` for OpenAI
-> compatibility and then ignores it, returning one complete JSON body. The SSE
-> parser found no `data:` frames there, so the iterator completed after **zero
-> chunks without throwing** — an empty result for a request you were still billed
-> for. It now throws before sending, which keeps the call free.
+`client.chatStream()` returns an async iterable of OpenAI-compatible
+`chat.completion.chunk` frames. A final usage chunk (empty `choices`) precedes
+`[DONE]`.
 
-The one streaming endpoint is `POST /v1/ai/agent/stream`. There is no wrapper for
+```typescript
+const stream = await client.chatStream({
+  messages: [{ role: "user", content: "Write a haiku about the sea" }],
+  model: "gpt-5.6-luna",
+});
+for await (const chunk of stream) {
+  process.stdout.write(chunk.choices[0]?.delta.content ?? "");
+}
+// or: const text = await stream.toText();
+```
+
+Agent runs stream from `POST /v1/ai/agent/stream` (accepts `messages` or a `task`
+string, default model `gpt-5.6-terra`). There is no wrapper for
 it yet — call it with `fetch`. Frames are keyed by `type` and the stream ends at
 `data: [DONE]`:
 
@@ -396,7 +430,7 @@ async function* agentFrames(prompt: string): AsyncGenerator<AgentFrame> {
       Authorization: `Bearer ${process.env.FOTOHUB_API_KEY}`,
     },
     body: JSON.stringify({
-      model: "claude-sonnet-4.6",
+      model: "gpt-5.6-terra",
       messages: [{ role: "user", content: prompt }],
     }),
   });
@@ -832,10 +866,7 @@ import type {
 } from "fotohub";
 ```
 
-`ChatStreamChunk` and the `ChatStream` class are still exported, but only so
-existing imports keep compiling — `chatStream()` throws before it ever produces
-one. There is nothing to type against; use the raw `/v1/ai/agent/stream` frames
-from the [Streaming](#streaming) section instead.
+`ChatStreamChunk` and `ChatStream` are the types returned by `chatStream()`.
 
 ---
 
@@ -877,10 +908,10 @@ positional arguments. Only four methods work without an API key.
 
 | Method | Description | Key |
 |--------|-------------|:---:|
-| `chat(options)` | Chat completion — one complete body, never a stream | Yes |
-| `chatClaude(options)` | Chat completion on a premium Claude model | Yes |
-| `chatBedrock(options)` | Deprecated alias of `chatClaude()` (same `POST /v1/ai/chat/claude` endpoint), kept for compatibility | Yes |
-| `chatStream(options)` | **Throws `ValidationError`** — see [Streaming](#streaming) | --- |
+| `chat(options)` | Chat completion, with `tools` / `tool_choice` | Yes |
+| `chatClaude(options)` | Chat completion, premium-tier endpoint (GPT ids) | Yes |
+| `chatBedrock(options)` | Deprecated alias of `chatClaude` | Yes |
+| `chatStream(options)` | Streaming chat completion (SSE chunks) — see [Streaming](#streaming) | Yes |
 | `enhancePrompt(prompt, style?)` | Rewrite a prompt for better output | Yes |
 | `gabrielClassify(options)` | Route a request to a model (returns a decision, not a completion) | Yes |
 | `gabrielSuggest(options)` | Prompt suggestions | No |

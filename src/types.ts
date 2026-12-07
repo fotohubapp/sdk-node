@@ -555,7 +555,7 @@ export interface TranscriptionResult {
 export interface ChatOptions {
   /** Array of messages in the conversation */
   messages: ChatMessage[];
-  /** Model ID (e.g. gemini-flash, gemini-pro, gpt-4o) */
+  /** Model ID: gpt-5.6-sol, gpt-5.6-terra, gpt-5.6-luna (default), gpt-5.4, gpt-5.4-mini */
   model?: string;
   /** Temperature (0.0-2.0) */
   temperature?: number;
@@ -573,12 +573,32 @@ export interface ChatOptions {
   frequency_penalty?: number;
   /** Presence penalty (-2.0 to 2.0) */
   presence_penalty?: number;
+  /** OpenAI-style tool (function) definitions */
+  tools?: ChatTool[];
+  /** "auto", "none", "required" or a specific function */
+  tool_choice?: "auto" | "none" | "required" | { type: "function"; function: { name: string } };
+}
+
+export interface ChatTool {
+  type: "function";
+  function: {
+    name: string;
+    description?: string;
+    /** JSON Schema of the arguments */
+    parameters?: Record<string, unknown>;
+  };
+}
+
+export interface ChatToolCall {
+  id: string;
+  type: "function";
+  function: { name: string; /** JSON-encoded arguments */ arguments: string };
 }
 
 export interface ChatClaudeOptions {
   /** Array of messages in the conversation */
   messages: ChatMessage[];
-  /** Model ID (e.g. claude-sonnet-4.6, claude-haiku-4.5) */
+  /** Model ID (e.g. gpt-5.6-terra, gpt-5.6-sol) */
   model?: string;
   /** Temperature (0.0-1.0) */
   temperature?: number;
@@ -596,9 +616,13 @@ export type ChatBedrockOptions = ChatClaudeOptions;
 
 export interface ChatMessage {
   /** Role of the message sender */
-  role: "system" | "user" | "assistant";
+  role: "system" | "user" | "assistant" | "tool";
   /** Message content */
   content: string;
+  /** Tool calls requested by the model (assistant messages) */
+  tool_calls?: ChatToolCall[];
+  /** Id of the tool call a `tool` message answers */
+  tool_call_id?: string;
 }
 
 export interface ChatResult {
@@ -619,6 +643,12 @@ export interface ChatResult {
   usage: TokenUsage;
   /** Billing information */
   billing?: BillingInfo;
+  /** Model that actually served the request, when it differs from the one asked for */
+  served_model?: string;
+  /** Model id the caller asked for */
+  requested_model?: string;
+  /** Present when the requested model was switched to another one */
+  model_switch?: unknown;
 }
 
 export interface ChatChoice {
@@ -627,7 +657,7 @@ export interface ChatChoice {
   /** Generated message */
   message: ChatMessage;
   /** Finish reason */
-  finish_reason: "stop" | "length" | "content_filter" | null;
+  finish_reason: "stop" | "length" | "content_filter" | "tool_calls" | null;
 }
 
 export interface TokenUsage {
@@ -650,6 +680,8 @@ export interface ChatStreamChunk {
   model: string;
   /** Delta choices */
   choices: ChatStreamChunkChoice[];
+  /** Token usage, sent on the final chunk (which has empty `choices`) */
+  usage?: TokenUsage;
 }
 
 export interface ChatStreamChunkChoice {
@@ -658,7 +690,7 @@ export interface ChatStreamChunkChoice {
   /** Delta content */
   delta: ChatDelta;
   /** Finish reason (null until final chunk) */
-  finish_reason: "stop" | "length" | "content_filter" | null;
+  finish_reason: "stop" | "length" | "content_filter" | "tool_calls" | null;
 }
 
 export interface ChatDelta {
@@ -666,6 +698,8 @@ export interface ChatDelta {
   role?: "assistant";
   /** Content fragment */
   content?: string;
+  /** Streamed tool-call fragments */
+  tool_calls?: Array<Partial<ChatToolCall> & { index: number }>;
 }
 
 // ─── Image Analysis ──────────────────────────────────────────────────────────
