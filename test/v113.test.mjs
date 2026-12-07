@@ -75,7 +75,7 @@ test("version is 1.14.0 everywhere", async () => {
   const t = make();
   await t.client.upscalePro.job(JID);
   assert.equal(t.last().headers["X-SDK-Version"], "1.14.0");
-  assert.equal(t.last().headers["User-Agent"], "fotohub-sdk-node/1.13.0");
+  assert.equal(t.last().headers["User-Agent"], "fotohub-sdk-node/1.14.0");
 });
 
 // ── typed errors ────────────────────────────────────────────────────────────
