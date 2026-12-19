@@ -1944,13 +1944,15 @@ export class FotoHub {
    * Send a test event to a webhook to verify it is receiving payloads correctly.
    *
    * @param webhookId - The webhook ID to test
-   * @returns Test result with HTTP status and response time
+   * @returns This endpoint's own delivery result (`success`, `error_code`, `delivery`)
    *
    * @example
    * ```typescript
    * const test = await client.testWebhook("wh_123");
    * if (test.success) {
-   *   console.log(`Delivered in ${test.response_time_ms}ms`);
+   *   console.log(`Delivered in ${test.delivery?.duration_ms}ms`);
+   * } else {
+   *   console.log(`Failed (${test.error_code}): ${test.message}`);
    * }
    * ```
    */

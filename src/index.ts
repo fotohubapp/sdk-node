@@ -225,6 +225,7 @@ export type {
   CreateWebhookOptions,
   UpdateWebhookOptions,
   WebhookTestResult,
+  WebhookTestErrorCode,
   WebhookLog,
 } from "./types.js";
 

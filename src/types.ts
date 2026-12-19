@@ -894,9 +894,13 @@ export interface BillingInfo {
   cost_usd: number;
   /**
    * Wallet balance AFTER this charge. Watch it to decide when to top up before
-   * the next request is refused with a 402.
+   * the next request is refused with a 402. `null` together with
+   * `balance_known: false` means the charge succeeded but the balance could not
+   * be read afterwards — unknown, never zero.
    */
   balance_usd?: number | null;
+  /** `false` when `balance_usd` could not be read after the charge. */
+  balance_known?: boolean;
   /** Always `"USD"`. There is no other settlement currency on the API. */
   currency?: 'USD';
   /** Always `"wallet"` — the prepaid balance is the only thing that can pay. */
@@ -1253,15 +1257,17 @@ export interface CostEstimate {
   currency: string;
   /** Always `"prepaid_wallet_usd"`. */
   billing_model?: string;
-  /** Your wallet balance at the time of the estimate. */
-  balance_usd?: number;
+  /** Your wallet balance at the time of the estimate; `null` when it could not be read. */
+  balance_usd?: number | null;
+  /** `false` when the balance read failed; `sufficient` is then `null`. */
+  balance_known?: boolean;
   /**
    * Whether the wallet covers this batch. Decided server-side, so you never have
    * to compare two numbers you may have parsed as 0. With an unpriced leg in the
    * batch this weakens to "the wallet holds money" — read {@link priced} to know
-   * which answer you got.
+   * which answer you got. `null` when the balance could not be read.
    */
-  sufficient?: boolean;
+  sufficient?: boolean | null;
   /**
    * `false` when any operation had no published rate. That leg is excluded from
    * `total_usd` rather than counted as free, so the total is then incomplete.
@@ -1376,15 +1382,37 @@ export interface UpdateWebhookOptions {
   headers?: Record<string, string>;
 }
 
+/** Why a webhook test did not succeed. `null` on success. */
+export type WebhookTestErrorCode =
+  | 'target_refused'
+  | 'delivery_failed'
+  | 'timeout'
+  | 'not_found_or_inactive'
+  | 'dispatcher_error'
+  | 'result_unavailable';
+
+/**
+ * `POST /v1/console/webhooks/{id}/test`. The test goes only to the selected
+ * endpoint, in one attempt, marked `test: true` / `X-FotoHub-Test: 1`.
+ */
 export interface WebhookTestResult {
-  /** Whether the test delivery succeeded */
+  /** Whether THIS endpoint accepted the test delivery. */
   success: boolean;
-  /** HTTP status code from the target */
-  status_code: number;
-  /** Response time in milliseconds */
-  response_time_ms: number;
-  /** Error message if failed */
-  error?: string;
+  /** The webhook that was tested. */
+  webhook_id?: string;
+  /** Human-readable outcome. */
+  message: string;
+  /** Machine-readable failure reason; `null` on success. */
+  error_code?: WebhookTestErrorCode | null;
+  /** This endpoint's delivery: HTTP status it returned (`0` = none), attempts, time, error. */
+  delivery?: {
+    status: number;
+    attempts: number;
+    duration_ms?: number | null;
+    error?: string | null;
+  } | null;
+  /** When the test ran (ISO 8601). */
+  timestamp: string;
 }
 
 export interface WebhookLog {
