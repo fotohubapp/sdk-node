@@ -594,8 +594,8 @@ console.log(delivery?.keys, delivery?.status); // exact object keys; "pending" a
 - Delivery runs after the response (so the response says `"pending"`) and is retried up
   to 4 times. Read the final status with `client.getDelivery(delivery.id)`
   (`pending` / `delivered` / `failed`). If it fails, `error_code` says why, the
-  generation charge is refunded (`refunded: true`), the file stays available at the
-  result URL (and `result_urls`), and a `delivery.failed` webhook is sent. See the
+  generation charge is refunded (`refunded: true`; `false` means support refunds it manually),
+  the file stays available at the result URL (and `result_urls`), and a `delivery.failed` webhook is sent. See the
   [delivery guide](https://docs.fotohub.app/guides/bucket-delivery).
 
 ```typescript

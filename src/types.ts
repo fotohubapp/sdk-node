@@ -289,7 +289,7 @@ export interface Delivery {
   error_code?: DeliveryErrorCode | null;
   /** Human-readable reason, when `status` is `failed`. */
   error?: string | null;
-  /** When `failed`: whether the generation charge was returned to the wallet. */
+  /** When `failed`: whether the generation charge was refunded automatically (`false`: support refunds it manually). */
   refunded?: boolean | null;
   /** Delivery attempts made so far (up to 4 for transient errors). */
   attempts?: number;
