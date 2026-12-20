@@ -140,7 +140,7 @@ const DEFAULT_IMAGE_MODEL = "seedream-5-0-260128";
 // it has its own method rather than being reachable through generateVideo().
 const DEFAULT_SEEDANCE_MODEL = "seedance-2-5";
 
-const SDK_VERSION = "1.14.0";
+const SDK_VERSION = "1.14.1";
 const USER_AGENT = `fotohub-sdk-node/${SDK_VERSION}`;
 
 /**
