@@ -55,6 +55,13 @@ export interface GenerateImageOptions {
   reference_image_url?: string;
   /** Strength of the reference image (0.0-1.0) */
   reference_strength?: number;
+  /**
+   * Also deliver the file to one of your S3-compatible buckets: `{ bucket, prefix? }`
+   * (`bucket` = bucket id or alias, `prefix` = path template), or just the bucket as a
+   * string. The result then carries a {@link Delivery} block; the result URL keeps
+   * working either way. https://docs.fotohub.app/guides/bucket-delivery
+   */
+  output?: OutputTarget | string;
 }
 
 export interface ImageResult {
@@ -70,6 +77,8 @@ export interface ImageResult {
   images: string[];
   /** Generation metadata */
   metadata?: ImageMetadata;
+  /** Where the file is being sent, when `output` (or a rule on the key) routed it to a bucket. */
+  delivery?: Delivery;
 }
 
 export interface ImageMetadata {
@@ -100,6 +109,13 @@ export interface GenerateIdaQOptions {
   poll_interval_seconds?: number;
   /** Maximum seconds to wait for completion before throwing. Defaults to 300. */
   timeout_seconds?: number;
+  /**
+   * Also deliver the file to one of your S3-compatible buckets: `{ bucket, prefix? }`
+   * (`bucket` = bucket id or alias, `prefix` = path template), or just the bucket as a
+   * string. The result then carries a {@link Delivery} block; the result URL keeps
+   * working either way. https://docs.fotohub.app/guides/bucket-delivery
+   */
+  output?: OutputTarget | string;
 }
 
 export interface IdaQJobSubmitResult {
@@ -123,6 +139,8 @@ export interface IdaQJobStatus {
   images?: string[];
   metadata?: Record<string, unknown>;
   error?: string;
+  /** Where the file is being sent, when `output` (or a rule on the key) routed it to a bucket. */
+  delivery?: Delivery;
 }
 
 export interface GenerateIdaQ2Options {
@@ -152,6 +170,13 @@ export interface GenerateIdaQ2Options {
   poll_interval_seconds?: number;
   /** Maximum seconds to wait before throwing (the job keeps running). Defaults to 900. */
   timeout_seconds?: number;
+  /**
+   * Also deliver the file to one of your S3-compatible buckets: `{ bucket, prefix? }`
+   * (`bucket` = bucket id or alias, `prefix` = path template), or just the bucket as a
+   * string. The result then carries a {@link Delivery} block; the result URL keeps
+   * working either way. https://docs.fotohub.app/guides/bucket-delivery
+   */
+  output?: OutputTarget | string;
 }
 
 export interface IdaQ2JobSubmitResult {
@@ -186,6 +211,8 @@ export interface IdaQ2JobStatus {
   error?: string;
   error_code?: string;
   [key: string]: unknown;
+  /** Where the file is being sent, when `output` (or a rule on the key) routed it to a bucket. */
+  delivery?: Delivery;
 }
 
 export interface IdaQ2Result {
@@ -197,6 +224,84 @@ export interface IdaQ2Result {
   images: string[];
   metadata?: Record<string, unknown>;
   result?: Record<string, unknown>;
+  /** Where the file is being sent, when `output` (or a rule on the key) routed it to a bucket. */
+  delivery?: Delivery;
+}
+
+// ─── Delivery to your own bucket ─────────────────────────────────────────────
+
+/**
+ * The `output` option of a generation method: which of your buckets the file goes to.
+ * Sent as the request body's `output` object.
+ */
+export interface OutputTarget {
+  /** Bucket id (UUID) or alias label (`acme` for `acme.s3point.fotohub.app`). Your own buckets only. */
+  bucket: string;
+  /**
+   * Path template for the object key, e.g. `"renders/{model}/{YYYY}-{MM}/{job_id}.{ext}"`.
+   * Ending in `/` makes it a prefix and the file's own name is appended. Tokens: `{model}`
+   * `{job_id}` `{user_id}` `{date}` `{YYYY}` `{MM}` `{DD}` `{HH}` `{mm}` `{ss}` `{name}`
+   * `{index}` `{ext}`. An invalid template is ignored and the file lands at the default key.
+   */
+  prefix?: string;
+  [key: string]: unknown;
+}
+
+/** `pending` while the transfer runs (or is retried), then `delivered` or `failed`. */
+export type DeliveryStatus = "pending" | "delivered" | "failed" | (string & {});
+
+/** Why a delivery failed. `source_unavailable` and `destination_unavailable` were retried first. */
+export type DeliveryErrorCode =
+  | "bucket_unavailable"
+  | "bucket_quota_exceeded"
+  | "object_exists"
+  | "object_too_large"
+  | "destination_access_denied"
+  | "source_unavailable"
+  | "destination_unavailable"
+  | (string & {});
+
+/**
+ * The `delivery` block of a generation result, present when the output was routed to a
+ * bucket. In the generation response `status` is always `pending` (the transfer runs in
+ * the background); job status responses, webhooks and {@link FotoHub.getDelivery} report
+ * the final state.
+ */
+export interface Delivery {
+  /** Delivery id, for `GET /v1/deliveries/{id}` ({@link FotoHub.getDelivery}). */
+  id?: string;
+  /** The generation's job id (also what is appended to a key with no unique part). */
+  job_id?: string;
+  /** `console_bucket` (bought from FOTOhub) or `external_s3` (your own S3 destination). */
+  kind: "console_bucket" | "external_s3" | (string & {});
+  /** Which level chose the target: `request` (`output`), `rule` (per-model rule on the key), `key` (the key's default). */
+  routed_by: "request" | "rule" | "key" | (string & {});
+  /** The destination row, when the target came from one; `null` for `output`. */
+  destination_id?: string | null;
+  /** Bucket name (what your S3 client uses), not the id. */
+  bucket?: string | null;
+  /** Region label of the bucket. */
+  region?: string | null;
+  /** The exact object keys being written, in the order of the result's files. */
+  keys: string[];
+  status: DeliveryStatus;
+  /** Set when `status` is `failed`. */
+  error_code?: DeliveryErrorCode | null;
+  /** Human-readable reason, when `status` is `failed`. */
+  error?: string | null;
+  /** When `failed`: whether the generation charge was returned to the wallet. */
+  refunded?: boolean | null;
+  /** Delivery attempts made so far (up to 4 for transient errors). */
+  attempts?: number;
+  [key: string]: unknown;
+}
+
+/** What {@link FotoHub.getDelivery} returns (`GET /v1/deliveries/{id}`). */
+export interface DeliveryRecord extends Delivery {
+  created_at?: string;
+  updated_at?: string;
+  /** Fresh signed URLs of the generated files — kept also when delivery failed. */
+  result_urls?: string[];
 }
 
 // ─── Image Editing ────────────────────────────────────────────────────────────
@@ -212,6 +317,13 @@ export interface EditImageOptions {
   mask_url?: string;
   /** Model to use for editing */
   model?: string;
+  /**
+   * Also deliver the file to one of your S3-compatible buckets: `{ bucket, prefix? }`
+   * (`bucket` = bucket id or alias, `prefix` = path template), or just the bucket as a
+   * string. The result then carries a {@link Delivery} block; the result URL keeps
+   * working either way. https://docs.fotohub.app/guides/bucket-delivery
+   */
+  output?: OutputTarget | string;
 }
 
 export interface EditResult {
@@ -225,6 +337,8 @@ export interface EditResult {
   billing?: BillingInfo;
   /** Processed image URLs */
   images: string[];
+  /** Where the file is being sent, when `output` (or a rule on the key) routed it to a bucket. */
+  delivery?: Delivery;
 }
 
 // ─── Video Generation ────────────────────────────────────────────────────────
@@ -275,6 +389,13 @@ export interface GenerateVideoOptions {
   maxWait?: number;
   /** Called with each intermediate poll result while the job is processing. */
   onProgress?: (result: VideoResult) => void;
+  /**
+   * Also deliver the file to one of your S3-compatible buckets: `{ bucket, prefix? }`
+   * (`bucket` = bucket id or alias, `prefix` = path template), or just the bucket as a
+   * string. The result then carries a {@link Delivery} block; the result URL keeps
+   * working either way. https://docs.fotohub.app/guides/bucket-delivery
+   */
+  output?: OutputTarget | string;
 }
 
 export interface VideoResult {
@@ -306,6 +427,8 @@ export interface VideoResult {
   refunded?: boolean;
   /** Progress percentage, 0-100, while the job runs. */
   progress?: number;
+  /** Where the file is being sent, when `output` (or a rule on the key) routed it to a bucket. */
+  delivery?: Delivery;
 }
 
 export interface PollOptions {
@@ -384,6 +507,13 @@ export interface GenerateSeedanceOptions {
   maxWait?: number;
   /** Called on every poll with the in-flight job */
   onProgress?: (result: SeedanceResult) => void;
+  /**
+   * Also deliver the file to one of your S3-compatible buckets: `{ bucket, prefix? }`
+   * (`bucket` = bucket id or alias, `prefix` = path template), or just the bucket as a
+   * string. The result then carries a {@link Delivery} block; the result URL keeps
+   * working either way. https://docs.fotohub.app/guides/bucket-delivery
+   */
+  output?: OutputTarget | string;
 }
 
 export interface SeedanceResult extends VideoResult {
@@ -463,6 +593,13 @@ export interface GenerateMusicOptions {
   key?: string;
   /** Output format */
   output_format?: "mp3" | "wav" | "flac";
+  /**
+   * Also deliver the file to one of your S3-compatible buckets: `{ bucket, prefix? }`
+   * (`bucket` = bucket id or alias, `prefix` = path template), or just the bucket as a
+   * string. The result then carries a {@link Delivery} block; the result URL keeps
+   * working either way. https://docs.fotohub.app/guides/bucket-delivery
+   */
+  output?: OutputTarget | string;
 }
 
 export interface MusicResult {
@@ -478,6 +615,8 @@ export interface MusicResult {
   audio_url: string;
   /** Duration in seconds */
   duration: number;
+  /** Where the file is being sent, when `output` (or a rule on the key) routed it to a bucket. */
+  delivery?: Delivery;
 }
 
 // ─── SFX Generation ──────────────────────────────────────────────────────────
@@ -487,6 +626,13 @@ export interface GenerateSfxOptions {
   prompt: string;
   /** Duration in seconds */
   duration?: number;
+  /**
+   * Also deliver the file to one of your S3-compatible buckets: `{ bucket, prefix? }`
+   * (`bucket` = bucket id or alias, `prefix` = path template), or just the bucket as a
+   * string. The result then carries a {@link Delivery} block; the result URL keeps
+   * working either way. https://docs.fotohub.app/guides/bucket-delivery
+   */
+  output?: OutputTarget | string;
 }
 
 export interface SfxResult {
@@ -498,6 +644,8 @@ export interface SfxResult {
   billing?: BillingInfo;
   /** Audio file URL */
   audio_url: string;
+  /** Where the file is being sent, when `output` (or a rule on the key) routed it to a bucket. */
+  delivery?: Delivery;
 }
 
 // ─── Speech Generation ───────────────────────────────────────────────────────
@@ -515,6 +663,13 @@ export interface GenerateSpeechOptions {
   speed?: number;
   /** Pitch adjustment (-20 to 20) */
   pitch?: number;
+  /**
+   * Also deliver the file to one of your S3-compatible buckets: `{ bucket, prefix? }`
+   * (`bucket` = bucket id or alias, `prefix` = path template), or just the bucket as a
+   * string. The result then carries a {@link Delivery} block; the result URL keeps
+   * working either way. https://docs.fotohub.app/guides/bucket-delivery
+   */
+  output?: OutputTarget | string;
 }
 
 export interface SpeechResult {
@@ -526,6 +681,8 @@ export interface SpeechResult {
   billing?: BillingInfo;
   /** Audio file URL */
   audio_url: string;
+  /** Where the file is being sent, when `output` (or a rule on the key) routed it to a bucket. */
+  delivery?: Delivery;
 }
 
 // ─── Transcription ───────────────────────────────────────────────────────────
@@ -1609,6 +1766,13 @@ export interface TryOnOptions {
   numImages?: number;
   /** Fixed seed for reproducible output */
   seed?: number;
+  /**
+   * Also deliver the file to one of your S3-compatible buckets: `{ bucket, prefix? }`
+   * (`bucket` = bucket id or alias, `prefix` = path template), or just the bucket as a
+   * string. The result then carries a {@link Delivery} block; the result URL keeps
+   * working either way. https://docs.fotohub.app/guides/bucket-delivery
+   */
+  output?: OutputTarget | string;
 }
 
 export interface TryOnSubmitResult {
@@ -1646,6 +1810,8 @@ export interface TryOnResult {
     partial_failure?: { slot: string; reason: string };
     [key: string]: unknown;
   };
+  /** Where the file is being sent, when `output` (or a rule on the key) routed it to a bucket. */
+  delivery?: Delivery;
 }
 
 export interface TryOnPollOptions {

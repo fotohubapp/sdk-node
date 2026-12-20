@@ -7,6 +7,8 @@ import {
 import { AiVideoApi, UpscaleProApi } from "./media.js";
 import type {
   FotoHubConfig,
+  OutputTarget,
+  DeliveryRecord,
   RequestOptions,
   GenerateImageOptions,
   ImageResult,
@@ -140,7 +142,7 @@ const DEFAULT_IMAGE_MODEL = "seedream-5-0-260128";
 // it has its own method rather than being reachable through generateVideo().
 const DEFAULT_SEEDANCE_MODEL = "seedance-2-5";
 
-const SDK_VERSION = "1.14.1";
+const SDK_VERSION = "1.14.2";
 const USER_AGENT = `fotohub-sdk-node/${SDK_VERSION}`;
 
 /**
@@ -209,6 +211,34 @@ const FINAL_429_CODES = new Set(["DAILY_LIMIT", "TOO_MANY_ACTIVE"]);
  * (the IDA Q refusals: `QUEUE_FULL`, `INVALID_REQUEST`, ...) it is the real reason and `message`
  * is only the no-charge note, so the note is appended rather than allowed to replace it.
  */
+/**
+ * Add the request body's `output` object (delivery to one of your buckets).
+ *
+ * Refused before anything is sent or charged when it names no bucket: the API does not
+ * reject an `output` it cannot use — it keeps the file in FOTOhub storage as if `output`
+ * were absent — so a typo would otherwise cost a paid generation that never reaches the
+ * bucket. Unknown keys pass through untouched.
+ */
+function putOutput(body: Record<string, unknown>, output: OutputTarget | string | undefined): void {
+  if (output === undefined || output === null) return;
+  const target: Record<string, unknown> =
+    typeof output === "string" ? { bucket: output } : (output as Record<string, unknown>);
+  if (typeof target !== "object" || Array.isArray(target)) {
+    throw new ValidationError("output must be { bucket, prefix? } or a bucket string", { output: ["invalid"] }, "invalid_output", undefined, 0);
+  }
+  const bucket = target.bucket;
+  if (typeof bucket !== "string" || bucket.trim() === "") {
+    throw new ValidationError("output.bucket must be a bucket id or alias", { "output.bucket": ["required"] }, "invalid_output", undefined, 0);
+  }
+  if (target.prefix !== undefined && target.prefix !== null && typeof target.prefix !== "string") {
+    throw new ValidationError("output.prefix must be a string path template", { "output.prefix": ["must be a string"] }, "invalid_output", undefined, 0);
+  }
+  const clean: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(target)) if (v !== undefined && v !== null) clean[k] = v;
+  clean.bucket = bucket.trim();
+  body.output = clean;
+}
+
 function detailMessage(d: Record<string, unknown>): string {
   const error = d.error;
   const message = d.message;
@@ -463,6 +493,7 @@ export class FotoHub {
     if (options.reference_image_url !== undefined) body.reference_image_url = options.reference_image_url;
     if (options.reference_strength !== undefined) body.reference_strength = options.reference_strength;
 
+    putOutput(body, options.output);
     return await this.request<ImageResult>({
       method: "POST",
       path: "/v1/ai/generate/image",
@@ -504,6 +535,7 @@ export class FotoHub {
     };
     if (options.seed !== undefined) body.seed = options.seed;
 
+    putOutput(body, options.output);
     const submitResult = await this.request<IdaQJobSubmitResult>({
       method: "POST",
       path: "/v1/ai/generate/image",
@@ -531,6 +563,8 @@ export class FotoHub {
           billing: submitResult.billing,
           images: status.images ?? [],
           metadata: status.metadata as ImageMetadata | undefined,
+          // Where the file was sent, when `output` (or a key rule) routed it.
+          ...(status.delivery ? { delivery: status.delivery } : {}),
         };
       }
       if (status.status === "failed") {
@@ -589,6 +623,7 @@ export class FotoHub {
     if (options.palette !== undefined) body.palette = options.palette;
     if (options.layout !== undefined) body.layout = options.layout;
 
+    putOutput(body, options.output);
     const submitted = await this.request<IdaQ2JobSubmitResult>({
       method: "POST",
       path: "/v1/ai/generate/image",
@@ -619,6 +654,7 @@ export class FotoHub {
           metadata: status.metadata,
         };
         if (status.result !== undefined) out.result = status.result;
+        if (status.delivery) out.delivery = status.delivery;
         return out;
       }
       if (status.status === "failed" || status.status === "cancelled") {
@@ -663,6 +699,7 @@ export class FotoHub {
     if (options.mask_url !== undefined) body.mask_url = options.mask_url;
     if (options.model !== undefined) body.model = options.model;
 
+    putOutput(body, options.output);
     return await this.request<EditResult>({
       method: "POST",
       path: "/v1/ai/edit/image",
@@ -716,6 +753,7 @@ export class FotoHub {
     if (options.fps !== undefined) body.fps = options.fps;
     if (options.mode !== undefined) body.mode = options.mode;
 
+    putOutput(body, options.output);
     const submitted = await this.request<VideoResult>({
       method: "POST",
       path: "/v1/ai/generate/video",
@@ -842,6 +880,7 @@ export class FotoHub {
     if (options.smart_ratio) body.smart_ratio = true;
     if (options.smart_duration) body.smart_duration = true;
 
+    putOutput(body, options.output);
     const submitted = await this.request<SeedanceResult>({
       method: "POST",
       path: "/v1/ai/generate/video",
@@ -949,6 +988,7 @@ export class FotoHub {
     if (options.key !== undefined) body.key = options.key;
     if (options.output_format !== undefined) body.output_format = options.output_format;
 
+    putOutput(body, options.output);
     return await this.request<MusicResult>({
       method: "POST",
       path: "/v1/ai/generate/music",
@@ -979,6 +1019,7 @@ export class FotoHub {
 
     if (options.duration !== undefined) body.duration = options.duration;
 
+    putOutput(body, options.output);
     return await this.request<SfxResult>({
       method: "POST",
       path: "/v1/ai/generate/sfx",
@@ -1015,6 +1056,7 @@ export class FotoHub {
     if (options.speed !== undefined) body.speed = options.speed;
     if (options.pitch !== undefined) body.pitch = options.pitch;
 
+    putOutput(body, options.output);
     return await this.request<SpeechResult>({
       method: "POST",
       path: "/v1/ai/generate/speech",
@@ -2667,12 +2709,49 @@ export class FotoHub {
     }
     if (options.seed !== undefined) body.seed = options.seed;
 
+    putOutput(body, options.output);
     return await this.request<TryOnSubmitResult>({
       method: "POST",
       path: "/v1/ai/tryon",
       body,
       requiresAuth: true,
     });
+  }
+
+  /**
+   * Read the final status of a delivery to your bucket (`GET /v1/deliveries/{id}`).
+   *
+   * The generation response always says `delivery.status: "pending"`, because the
+   * transfer runs in the background and is retried (up to 4 attempts). This returns the
+   * current state: `pending`, `delivered` or `failed`. A failed delivery carries
+   * `error_code` and `refunded` (the generation charge is returned), and the files stay
+   * available at `result_urls`. 404 for an unknown id or another account's delivery.
+   *
+   * @param deliveryId - `delivery.id` from a generation result
+   *
+   * @example
+   * ```typescript
+   * const d = await client.getDelivery(result.delivery!.id!);
+   * if (d.status === "failed") console.warn(d.error_code, d.refunded, d.result_urls);
+   * ```
+   */
+  async getDelivery(deliveryId: string): Promise<DeliveryRecord> {
+    const id = typeof deliveryId === "string" ? deliveryId.trim() : "";
+    if (!/^[A-Za-z0-9_-]+$/.test(id)) {
+      throw new ValidationError(
+        "deliveryId must be the `delivery.id` of a generation result",
+        { deliveryId: ["invalid"] },
+        "invalid_delivery_id",
+        undefined,
+        0
+      );
+    }
+    const body = await this.request<{ delivery?: DeliveryRecord } & Partial<DeliveryRecord>>({
+      method: "GET",
+      path: `/v1/deliveries/${id}`,
+      requiresAuth: true,
+    });
+    return (body.delivery ?? body) as DeliveryRecord;
   }
 
   /**

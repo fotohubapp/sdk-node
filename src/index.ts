@@ -126,6 +126,15 @@ export type {
   IdaQ2Result,
 } from "./types.js";
 
+// Types — Delivery to your own bucket (`output` on generation methods)
+export type {
+  OutputTarget,
+  Delivery,
+  DeliveryRecord,
+  DeliveryStatus,
+  DeliveryErrorCode,
+} from "./types.js";
+
 // Types — Image editing
 export type {
   EditImageOptions,

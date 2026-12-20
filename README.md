@@ -560,6 +560,49 @@ const session = await client.topupWallet(40, "pln");
 
 ---
 
+### Deliver a generation to your own bucket
+
+Every generation method that produces a file (`generateImage`, `generateIdaQ`,
+`generateIdaQ2`, `editImage`, `generateVideo`, `generateSeedance`, `generateMusic`,
+`generateSfx`, `generateSpeech`, `tryOn`) takes `output`. The file is then also written
+to one of your S3-compatible FOTOhub buckets:
+
+```typescript
+import type { Delivery } from "fotohub";
+
+const result = await client.generateImage({
+  prompt: "Product shot of a ceramic mug on oak, soft daylight",
+  model: "seedream-5-0-260128",
+  output: { bucket: "acme", prefix: "renders/{model}/{YYYY}-{MM}/{job_id}.{ext}" },
+});
+
+console.log(result.images[0]); // the usual signed result URL, still valid
+const delivery: Delivery | undefined = result.delivery;
+console.log(delivery?.keys, delivery?.status); // exact object keys; "pending" at first
+```
+
+- `bucket` is the bucket id (UUID) or its alias label; only your own buckets resolve.
+  `output: "acme"` is shorthand for `{ bucket: "acme" }`.
+- `prefix` is a path template (`{model}` `{job_id}` `{user_id}` `{date}` `{YYYY}` `{MM}`
+  `{DD}` `{HH}` `{mm}` `{ss}` `{name}` `{index}` `{ext}`); ending it in `/` appends the
+  file's own name. A key with no unique part gets the job id appended before the
+  extension instead of colliding with an earlier file.
+- Content type and the `model` / `job_id` object metadata are set by FOTOhub.
+- An `output` without a bucket throws `ValidationError` (`code: "invalid_output"`) before
+  anything is sent: the API would otherwise ignore it and keep the file only in FOTOhub
+  storage.
+- Delivery runs after the response (so the response says `"pending"`) and is retried up
+  to 4 times. Read the final status with `client.getDelivery(delivery.id)`
+  (`pending` / `delivered` / `failed`). If it fails, `error_code` says why, the
+  generation charge is refunded (`refunded: true`), the file stays available at the
+  result URL (and `result_urls`), and a `delivery.failed` webhook is sent. See the
+  [delivery guide](https://docs.fotohub.app/guides/bucket-delivery).
+
+```typescript
+const d = await client.getDelivery(result.delivery!.id!);
+if (d.status === "failed") console.warn(d.error_code, d.refunded, d.result_urls);
+```
+
 ### Storage
 
 Dedicated S3 buckets live under `/v1/storage/s3/*` and are **not wrapped by this
@@ -991,6 +1034,20 @@ npm run typecheck
 ---
 
 ## Changelog
+
+### 1.14.2 (December 2026)
+
+- `output` on every generation method whose endpoint accepts it (`generateImage`,
+  `generateIdaQ`, `generateIdaQ2`, `editImage`, `generateVideo`, `generateSeedance`,
+  `generateMusic`, `generateSfx`, `generateSpeech`, `tryOn`): deliver the file to one of
+  your S3-compatible buckets. Typed as `OutputTarget`; an `output` without a bucket throws
+  `ValidationError` (`invalid_output`) before any request.
+- `Delivery` / `DeliveryStatus` type the `delivery` block now declared on `ImageResult`,
+  `EditResult`, `VideoResult` (and `SeedanceResult`), `IdaQ2Result`, `MusicResult`,
+  `SfxResult`, `SpeechResult` and `TryOnResult`. `generateIdaQ` and `generateIdaQ2` pass it
+  through from the completing poll.
+- `getDelivery(deliveryId)`: the final delivery status from `GET /v1/deliveries/{id}`
+  (`DeliveryRecord`, `DeliveryErrorCode`).
 
 ### 1.13.0 (October 2026)
 
