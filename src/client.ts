@@ -142,7 +142,7 @@ const DEFAULT_IMAGE_MODEL = "seedream-5-0-260128";
 // it has its own method rather than being reachable through generateVideo().
 const DEFAULT_SEEDANCE_MODEL = "seedance-2-5";
 
-const SDK_VERSION = "1.14.2";
+const SDK_VERSION = "1.14.3";
 const USER_AGENT = `fotohub-sdk-node/${SDK_VERSION}`;
 
 /**
@@ -237,6 +237,23 @@ function putOutput(body: Record<string, unknown>, output: OutputTarget | string 
   for (const [k, v] of Object.entries(target)) if (v !== undefined && v !== null) clean[k] = v;
   clean.bucket = bucket.trim();
   body.output = clean;
+}
+
+/** Longest wait a `Retry-After` header can impose between two attempts. */
+const MAX_RETRY_AFTER_MS = 60_000;
+
+/**
+ * Read a `Retry-After` header as whole seconds. It is either a number of seconds or an HTTP
+ * date; anything else (or a date in the past) is `undefined`.
+ */
+function parseRetryAfterSeconds(value: string | null | undefined, nowMs: number = Date.now()): number | undefined {
+  if (value === null || value === undefined) return undefined;
+  const text = value.trim();
+  if (text === "") return undefined;
+  if (/^\d+(\.\d+)?$/.test(text)) return Math.ceil(Number(text));
+  const at = Date.parse(text);
+  if (Number.isNaN(at)) return undefined;
+  return Math.max(0, Math.ceil((at - nowMs) / 1000));
 }
 
 function detailMessage(d: Record<string, unknown>): string {
@@ -3322,13 +3339,17 @@ export class FotoHub {
     const retryAmbiguous = options.retryAmbiguous !== false;
 
     let lastError: Error | undefined;
+    // What the server's `Retry-After` asked for on the attempt that just failed (429 / 503 / ...).
+    let retryAfterMs = 0;
 
     for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
       if (attempt > 0) {
-        // Exponential backoff: 1s, 2s, 4s, 8s (capped)
-        const delay = Math.min(1000 * Math.pow(2, attempt - 1), 8000);
-        await this.sleep(delay);
+        // Exponential backoff: 1s, 2s, 4s, 8s (capped), never shorter than the server asked,
+        // and never longer than MAX_RETRY_AFTER_MS.
+        const backoff = Math.min(1000 * Math.pow(2, attempt - 1), 8000);
+        await this.sleep(Math.max(backoff, Math.min(retryAfterMs, MAX_RETRY_AFTER_MS)));
       }
+      retryAfterMs = 0;
 
       try {
         const controller = new AbortController();
@@ -3346,6 +3367,7 @@ export class FotoHub {
         // Don't retry on client errors (4xx) except 429 and 408
         if (response.status >= 400) {
           const error = await this.handleErrorResponse(response, options.path);
+          retryAfterMs = (parseRetryAfterSeconds(response.headers.get("retry-after")) ?? 0) * 1000;
 
           // Retry on rate limit and timeout
           if (
@@ -3524,7 +3546,11 @@ export class FotoHub {
       return new PricingNotConfiguredError(message, status, fields);
     }
 
-    switch (response.status) {
+    // A 403 `payment-required` (empty prepaid wallet, no API entitlement) is a funds problem,
+    // not a bad key: same error as the 402, as in the Python SDK.
+    const fundsRefusal = status === 403 && error?.code === "payment-required";
+
+    switch (fundsRefusal ? 402 : response.status) {
       case 401:
         return new AuthenticationError(message);
       case 402: {
@@ -3567,7 +3593,7 @@ export class FotoHub {
           // Only from a pre-cutover server. A current one never sends these.
           creditsRequired: num("credits_required", "creditsRequired"),
           creditsAvailable: num("credits_available", "creditsAvailable"),
-        }, tcode);
+        }, tcode ?? (response.status === 403 ? "payment-required" : undefined), response.status);
       }
       case 403:
         return new PermissionError(message, scode);
@@ -3602,11 +3628,8 @@ export class FotoHub {
       case 429: {
         const header = response.headers.get("retry-after");
         const bodyRetry = fields?.retry_after ?? fields?.retry_after_s;
-        const retryAfter = header
-          ? parseInt(header, 10)
-          : typeof bodyRetry === "number"
-            ? bodyRetry
-            : undefined;
+        const retryAfter =
+          parseRetryAfterSeconds(header) ?? (typeof bodyRetry === "number" ? bodyRetry : undefined);
         // The `{"error": {"code"}}` envelope (job routes) carries the code too.
         const ecode =
           error?.code && error.code !== "unknown" && CODE_LIKE.test(error.code)

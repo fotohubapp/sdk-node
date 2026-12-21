@@ -128,8 +128,7 @@ for (const url of result.images) {
   console.log(url);
 }
 
-console.log(result.credits_used);
-console.log(result.billing.usd_charged);
+console.log(result.cost_usd); // USD charged, same as result.billing.cost_usd
 console.log(result.metadata?.generation_time_ms);
 ```
 
@@ -755,7 +754,7 @@ try {
 |-------|-------------|------------|-------------|
 | `FotoHubError` | any | `code`, `statusCode`, `details` | Base error class |
 | `AuthenticationError` | 401 | --- | Invalid or missing API key |
-| `InsufficientCreditsError` | 402 | `creditsRequired`, `creditsAvailable` | Not enough credits |
+| `InsufficientFundsError` (`PermissionError`) | 402, or 403 `payment-required` | `requiredUsd`, `balanceUsd`, `shortfallUsd`, `topupUrl` | The prepaid wallet cannot cover the request. Nothing charged. `InsufficientCreditsError` is a deprecated alias |
 | `PermissionError` | 403 | --- | Insufficient permissions |
 | `NotFoundError` | 404 | --- | Resource not found |
 | `ValidationError` | 422 | `fieldErrors` | Invalid request parameters |
@@ -791,6 +790,10 @@ The SDK automatically retries failed requests with exponential backoff:
 | 401, 402, 403, 404, 409 with a code (`price_changed`, ...), 422 | No |
 
 **Backoff schedule:** 1s, 2s, 4s (capped at 8s)
+
+**`Retry-After`:** on a retried 429, 503 or other retried response the SDK waits for the
+longer of the backoff and the `Retry-After` header (seconds or an HTTP date), capped at 60 s.
+`RateLimitError.retryAfter` carries the same value in seconds.
 
 ### Idempotency — retries do not double-charge
 
@@ -1034,6 +1037,20 @@ npm run typecheck
 ---
 
 ## Changelog
+
+### 1.14.3 (December 2026)
+
+- A 403 whose body carries the code `payment-required` (empty wallet or no API entitlement)
+  now raises `InsufficientFundsError`, as the Python SDK does, instead of a plain
+  `PermissionError`. `InsufficientFundsError` extends `PermissionError`, so existing
+  `catch` blocks keep working; `statusCode` is 402 or 403.
+- Retries honour `Retry-After` (seconds or HTTP date) on 429 and 503, never waiting less than
+  the backoff and at most 60 s. `RateLimitError.retryAfter` parses both forms.
+- Typed results: `VideoAnalysisResult` (`cuts`, `ranges`, `totalSilentDuration`, `beats`,
+  `bpm`, `confident`, `duration`, `cost_usd`, `billing`) and `VideoProjectDigest`
+  (`project`, `tracks`, `clips`, `markers`, ...) are interfaces instead of
+  `Record<string, unknown>`; unknown server fields stay readable through an index signature.
+- README examples read the charge from `cost_usd`.
 
 ### 1.14.2 (December 2026)
 

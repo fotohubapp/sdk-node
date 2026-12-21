@@ -2383,8 +2383,44 @@ export interface VideoProjectMedia {
   height?: number;
 }
 
-/** Compact description of the timeline (tracks, clips, markers). Shape follows the editor document. */
-export type VideoProjectDigest = Record<string, unknown>;
+/** One track in a {@link VideoProjectDigest}. */
+export interface VideoDigestTrack {
+  id: string;
+  /** `main`, `overlay`, `audio`, ... */
+  kind: string;
+  [key: string]: unknown;
+}
+
+/** One clip in a {@link VideoProjectDigest}. `start` and `duration` are in ticks (`ticksPerSecond`). */
+export interface VideoDigestClip {
+  id: string;
+  trackId?: string;
+  type?: string;
+  start?: number;
+  duration?: number;
+  [key: string]: unknown;
+}
+
+/** Compact description of the timeline (tracks, clips, markers). The server may add fields. */
+export interface VideoProjectDigest {
+  /** Digest format version. */
+  v?: number;
+  project?: {
+    id?: string;
+    fps?: number;
+    aspect?: string;
+    durationTicks?: number;
+    /** Human-readable length, e.g. `1:24.2`. */
+    duration?: string;
+    [key: string]: unknown;
+  };
+  tracks?: VideoDigestTrack[];
+  clips?: VideoDigestClip[];
+  markers?: Array<Record<string, unknown>>;
+  selection?: string[];
+  playhead?: number;
+  [key: string]: unknown;
+}
 
 export interface VideoProjectVersion {
   id: string;
@@ -2782,8 +2818,32 @@ export interface TranscribeVideoOptions extends VideoSourceRef {
   hotwords?: string[];
 }
 
-/** Billing fields the paid analysis routes add to their answers. */
-export type VideoAnalysisResult = Record<string, unknown>;
+/**
+ * Answer of the paid analysis routes. Which fields are set depends on the route:
+ * `detectVideoScenes` returns `cuts` and `duration`; `detectVideoSilence` returns `ranges`,
+ * `totalSilentDuration` and `duration`; `detectVideoBeats` returns `beats`, `bpm`, `confident`
+ * and `duration`. All of them add `billing` and `cost_usd`.
+ */
+export interface VideoAnalysisResult {
+  /** Scene cuts, in seconds (`detectVideoScenes`). */
+  cuts?: number[];
+  /** Silent ranges (`detectVideoSilence`): a start and an end in seconds. */
+  ranges?: Array<{ start: number; end: number; [key: string]: unknown } | [number, number]>;
+  /** Seconds of silence in total (`detectVideoSilence`). */
+  totalSilentDuration?: number;
+  /** Beat times in seconds (`detectVideoBeats`). */
+  beats?: number[];
+  /** Tempo in beats per minute (`detectVideoBeats`). */
+  bpm?: number;
+  /** Whether the tempo estimate is reliable (`detectVideoBeats`). */
+  confident?: boolean;
+  /** Length of the analysed media, in seconds. */
+  duration?: number;
+  /** USD taken from the wallet for this call. */
+  cost_usd?: number;
+  billing?: BillingInfo;
+  [key: string]: unknown;
+}
 
 export interface VideoTranscribeJob {
   jobId?: string;

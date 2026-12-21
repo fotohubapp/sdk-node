@@ -58,9 +58,11 @@ export class AuthenticationError extends FotoHubError {
 export class PermissionError extends FotoHubError {
   constructor(
     message: string = "Insufficient permissions for this operation",
-    code: string = "permission_error"
+    code: string = "permission_error",
+    statusCode: number = 403,
+    details?: Record<string, unknown>
   ) {
-    super(message, code, 403);
+    super(message, code, statusCode, details);
     this.name = "PermissionError";
   }
 }
@@ -106,6 +108,11 @@ export class RateLimitError extends FotoHubError {
  * request was refused, **nothing was charged**, and the wallet needs topping up
  * at {@link InsufficientFundsError.topupUrl}.
  *
+ * Raised for HTTP 402, and also for an HTTP 403 whose body carries the code
+ * `payment-required` (an empty wallet or no API entitlement on the key), exactly as the
+ * Python SDK does; `statusCode` tells them apart. It extends {@link PermissionError}, so a
+ * `catch` that already handles `PermissionError` keeps catching the 403 case.
+ *
  * @example
  * ```typescript
  * try {
@@ -117,7 +124,7 @@ export class RateLimitError extends FotoHubError {
  * }
  * ```
  */
-export class InsufficientFundsError extends FotoHubError {
+export class InsufficientFundsError extends PermissionError {
   /** USD price of the refused request. */
   public readonly requiredUsd: number | undefined;
   /** USD wallet balance at the time of the refusal. */
@@ -155,9 +162,10 @@ export class InsufficientFundsError extends FotoHubError {
       creditsRequired?: number;
       creditsAvailable?: number;
     } = {},
-    code: string = "insufficient_funds"
+    code: string = "insufficient_funds",
+    statusCode: number = 402
   ) {
-    super(message, code, 402, { ...fields });
+    super(message, code, statusCode, { ...fields });
     this.name = "InsufficientFundsError";
     this.requiredUsd = fields.requiredUsd;
     this.balanceUsd = fields.balanceUsd;

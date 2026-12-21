@@ -66,16 +66,16 @@ const fastWait = { pollInterval: 1, maxWait: 5_000 };
 
 // ── version ─────────────────────────────────────────────────────────────────
 
-test("version is 1.14.2 everywhere", async () => {
+test("version is 1.14.3 everywhere", async () => {
   const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url)));
   const lock = JSON.parse(readFileSync(new URL("../package-lock.json", import.meta.url)));
-  assert.equal(pkg.version, "1.14.2");
-  assert.equal(lock.version, "1.14.2");
-  assert.equal(lock.packages[""].version, "1.14.2");
+  assert.equal(pkg.version, "1.14.3");
+  assert.equal(lock.version, "1.14.3");
+  assert.equal(lock.packages[""].version, "1.14.3");
   const t = make();
   await t.client.upscalePro.job(JID);
-  assert.equal(t.last().headers["X-SDK-Version"], "1.14.2");
-  assert.equal(t.last().headers["User-Agent"], "fotohub-sdk-node/1.14.2");
+  assert.equal(t.last().headers["X-SDK-Version"], "1.14.3");
+  assert.equal(t.last().headers["User-Agent"], "fotohub-sdk-node/1.14.3");
 });
 
 // ── typed errors ────────────────────────────────────────────────────────────
